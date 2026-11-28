@@ -4,7 +4,26 @@ import humanize
 import asyncio
 from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
-from pyrogram.errors import RPCError
+from pyrogram.errors import RPCError, FloodWait
+# Optional error classes (names can vary slightly across forks)
+try:
+    from pyrogram.errors import (
+        InviteHashExpired,
+        InviteHashInvalid,
+        UserAlreadyParticipant,
+        UserBannedInChannel,
+        ChannelPrivate,
+        UsernameNotOccupied,
+        UsernameInvalid,
+    )
+except ImportError:
+    InviteHashExpired = type("InviteHashExpired", (RPCError,), {})
+    InviteHashInvalid = type("InviteHashInvalid", (RPCError,), {})
+    UserAlreadyParticipant = type("UserAlreadyParticipant", (RPCError,), {})
+    UserBannedInChannel = type("UserBannedInChannel", (RPCError,), {})
+    ChannelPrivate = type("ChannelPrivate", (RPCError,), {})
+    UsernameNotOccupied = type("UsernameNotOccupied", (RPCError,), {})
+    UsernameInvalid = type("UsernameInvalid", (RPCError,), {})
 from utils.listen import listen, ListenerTimeout
 from utils.database import collection, ensure_indexes, INDEXED_COLL, RESTART_COLL, add_restart_message
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -41,7 +60,8 @@ async def start_command(client, message):
         "<code>/reindex</code> – Reindex all chat messages\n"
         "<code>/clearcache</code> – Clear Redis cache (specific chat)\n"
         "<code>/restart</code> – Pull latest commits & restart bot\n"
-        "<code>/flushredis</code> – Clear <b>entire</b> Redis database\n\n"
+        "<code>/flushredis</code> – Clear <b>entire</b> Redis database\n"
+        "<code>/joinuser</code> – Join userbot to a group/channel via link\n\n"
 
         "<b>Important Notes</b>\n"
         "• Works only in <b>authorized & linked</b> chats\n"
@@ -257,3 +277,75 @@ async def checkbot_handler(client, message):
 
     report = "<b>🤖 Wroxen System Health Report</b>\n\n" + "\n".join(status_lines)
     await message.reply_text(report, parse_mode=enums.ParseMode.HTML)
+
+
+@Client.on_message(filters.command("joinuser") & filters.user(AUTHORIZED_USERS))
+async def joinuser_command(client, message):
+    """Make the userbot join a group/channel via invite link or username."""
+    args = message.command[1:] if message.command else []
+    if not args:
+        return await message.reply_text(
+            "Usage:\n"
+            "<code>/joinuser https://t.me/+xxxxx</code>\n"
+            "<code>/joinuser https://t.me/joinchat/xxxxx</code>\n"
+            "<code>/joinuser @channelusername</code>\n"
+            "<code>/joinuser -100xxxxxxxxxx</code>"
+        )
+
+    link = args[0].strip()
+    status = await message.reply_text("⏳ Joining with userbot, please wait...")
+
+    userbot = client.USER
+    if userbot is None:
+        return await status.edit_text("❌ Userbot is not started.")
+
+    try:
+        chat = await userbot.join_chat(link)
+        title = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Unknown"
+        chat_type = getattr(chat, "type", None)
+        type_str = str(chat_type).split(".")[-1] if chat_type else "Unknown"
+        username = f"@{chat.username}" if getattr(chat, "username", None) else "Private"
+
+        await status.edit_text(
+            "✅ <b>Successfully joined!</b>\n\n"
+            f"<b>Name:</b> {title}\n"
+            f"<b>Chat ID:</b> <code>{chat.id}</code>\n"
+            f"<b>Type:</b> {type_str}\n"
+            f"<b>Username:</b> {username}"
+        )
+    except UserAlreadyParticipant:
+        try:
+            chat = await userbot.get_chat(link)
+            title = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Unknown"
+            await status.edit_text(
+                "ℹ️ <b>Already a member</b> of this chat.\n\n"
+                f"<b>Name:</b> {title}\n"
+                f"<b>Chat ID:</b> <code>{chat.id}</code>"
+            )
+        except Exception:
+            await status.edit_text("ℹ️ Userbot is already a participant of this chat.")
+    except (InviteHashExpired, InviteHashInvalid):
+        await status.edit_text("❌ <b>Link expired or invalid.</b>\nPlease generate a fresh invite link.")
+    except UserBannedInChannel:
+        await status.edit_text("🚫 <b>Banned</b> from this channel/group.\nUserbot cannot join.")
+    except ChannelPrivate:
+        await status.edit_text("🔒 <b>Private chat</b> — no access with this link/username.")
+    except UsernameNotOccupied:
+        await status.edit_text("❌ Username does not exist.")
+    except UsernameInvalid:
+        await status.edit_text("❌ Invalid username.")
+    except FloodWait as e:
+        await status.edit_text(f"⚠️ FloodWait: try again after <b>{e.value}</b> seconds.")
+    except RPCError as e:
+        err = str(e)
+        low = err.lower()
+        if "banned" in low or "user_banned" in low:
+            await status.edit_text("🚫 <b>Banned</b> from this channel/group.")
+        elif "expired" in low or "invite_hash" in low or "hash_invalid" in low:
+            await status.edit_text("❌ <b>Link expired or invalid.</b>")
+        elif "already" in low and "participant" in low:
+            await status.edit_text("ℹ️ Userbot is already a participant of this chat.")
+        else:
+            await status.edit_text(f"❌ Failed to join:\n<code>{err}</code>")
+    except Exception as e:
+        await status.edit_text(f"❌ Unexpected error:\n<code>{e}</code>")
