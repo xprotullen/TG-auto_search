@@ -1,6 +1,7 @@
 from pyrogram import Client, filters
 from pyrogram.enums import ChatMemberStatus, MessageMediaType, MessagesFilter
 from pyrogram.errors import RPCError, FloodWait
+from kurimod.exceptions import ListenerTimeout
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 import asyncio
 import logging
@@ -95,9 +96,9 @@ async def reindex_chat(client, message):
     prompt = await message.reply("📩 Forward the last message from the source channel/group or send a message link:")
     try:
         user_msg = await client.listen(chat_id=message.chat.id, user_id=message.from_user.id, timeout=120)
-    except asyncio.TimeoutError:
-        await prompt.edit_text("⏳ Timeout. No message received.")
-        return
+    except ListenerTimeout:
+        await prompt.delete()
+        return await message.reply_text("⏰ Timed out. Please run /reindex again.")
     await prompt.delete()
 
     last_msg_id = None
@@ -133,9 +134,9 @@ async def reindex_chat(client, message):
     s = await message.reply_text("✏️ Enter number of messages to skip from start (0 for none):")
     try:
         skip_msg = await client.listen(chat_id=message.chat.id, user_id=user_id, timeout=60)
-    except asyncio.TimeoutError:
-        await s.edit_text("⏳ Timeout. Reindex cancelled.")
-        return
+    except ListenerTimeout:
+        await s.delete()
+        return await message.reply_text("⏰ Timed out. Please run /reindex again.")
     await s.delete()
 
     try:
