@@ -66,7 +66,7 @@ async def start_command(client, message):
         "<b>Notes</b>\n"
         "• Works only in <b>authorized & linked</b> chats\n"
         "• Use <code>/checkbot</code> to verify MongoDB & Redis health\n"
-        "• Userbot must be member in the source chat (channel/group) \n"
+        "• Userbot must be member in the source chat (channel/group) \n\n"
 
 
         "💡 <i>Tip:</i> Stay organized — keep your chats clean and synced effortlessly!"
