@@ -165,29 +165,44 @@ async def get_movies_async(chat_id: int, query: str, page: int = 1, limit: int =
     if not query or not query.strip():
         return {"results": [], "total": 0, "page": 1, "pages": 1}
 
-    query = query.strip()
-    words = [w for w in re.split(r"\s+", query) if w]
+    # Normalize: turn "The Mosquito Bowl (2026)" / "[2026]" into
+    # "The Mosquito Bowl 2026" so brackets don't break word matching.
+    cleaned = re.sub(r"[()\[\]{}]", " ", query.strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    words = [w for w in re.split(r"\s+", cleaned) if w]
+    # Also strip leftover punctuation from each token (e.g. "Bowl," → "Bowl")
+    words = [re.sub(r"^[^\w]+|[^\w]+$", "", w) for w in words]
+    words = [w for w in words if w]
+
     skip = (page - 1) * limit
 
-    text_filter = {"chat_id": int(chat_id), "$text": {"$search": query}}
+    # Use cleaned query for $text so parentheses don't confuse the text index
+    text_filter = {"chat_id": int(chat_id), "$text": {"$search": cleaned}}
     regex_filters = []
 
     for w in words:
-        # ✅ ONLY CHANGE IS HERE
         safe = rf"\b{re.escape(w)}\b"
 
-        regex_filters.append({
-            "$or": [
-                {"title": {"$regex": safe, "$options": "i"}},
-                {"quality": {"$regex": safe, "$options": "i"}},
-                {"lang": {"$regex": safe, "$options": "i"}},
-                {"print": {"$regex": safe, "$options": "i"}},
-                {"caption": {"$regex": safe, "$options": "i"}},
-                {"codec": {"$regex": safe, "$options": "i"}},
-                {"season": {"$regex": safe, "$options": "i"}},
-                {"episode": {"$regex": safe, "$options": "i"}},
-            ]
-        })
+        or_conditions = [
+            {"title": {"$regex": safe, "$options": "i"}},
+            {"quality": {"$regex": safe, "$options": "i"}},
+            {"lang": {"$regex": safe, "$options": "i"}},
+            {"print": {"$regex": safe, "$options": "i"}},
+            {"caption": {"$regex": safe, "$options": "i"}},
+            {"codec": {"$regex": safe, "$options": "i"}},
+            {"season": {"$regex": safe, "$options": "i"}},
+            {"episode": {"$regex": safe, "$options": "i"}},
+        ]
+
+        # If the token looks like a year (4 digits), also match the numeric year field
+        if re.fullmatch(r"\d{4}", w):
+            try:
+                or_conditions.append({"year": int(w)})
+            except ValueError:
+                pass
+
+        regex_filters.append({"$or": or_conditions})
 
     final_filter = {"$and": [text_filter] + regex_filters} if regex_filters else text_filter
     projection = {
@@ -211,12 +226,11 @@ async def get_movies_async(chat_id: int, query: str, page: int = 1, limit: int =
         results = await cursor.to_list(length=limit)
         total = await collection.count_documents(final_filter)
         pages = math.ceil(total / limit) or 1
-    #   logger.info(f"🔍 Found {len(results)}/{total} results for '{query}' in chat {chat_id}")
         return {"results": results, "total": total, "page": page, "pages": pages}
 
     except Exception as e:
         logger.exception(f"⚠️ Text search failed ({e}), fallback to regex")
-        fallback_filter = {"chat_id": int(chat_id), "$and": regex_filters}
+        fallback_filter = {"chat_id": int(chat_id), "$and": regex_filters} if regex_filters else {"chat_id": int(chat_id)}
         cursor = (
             collection.find(fallback_filter)
             .sort([("season", 1), ("episode", 1)])
