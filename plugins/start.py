@@ -5,7 +5,7 @@ import asyncio
 from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from pyrogram.errors import RPCError
-from kurimod.exceptions import ListenerTimeout
+from utils.listen import listen, ListenerTimeout
 from utils.database import collection, ensure_indexes, INDEXED_COLL, RESTART_COLL, add_restart_message
 from redis.exceptions import ConnectionError as RedisConnectionError
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -130,7 +130,7 @@ async def resetdb_handler(client, message):
         
     s = await message.reply("This will permanently delete all movie data and indexes\n\nType `<code>confirm</code>` to delete")
     try:
-        skip_msg = await client.listen(chat_id=message.chat.id, user_id=message.from_user.id, timeout=60)
+        skip_msg = await listen(client, chat_id=message.chat.id, user_id=message.from_user.id, timeout=60)
     except ListenerTimeout:
         await s.delete()
         return await message.reply_text("⏰ Timed out. Reset cancelled.")
