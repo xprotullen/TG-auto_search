@@ -63,17 +63,16 @@ async def start_command(client, message):
         "<code>/flushredis</code> – Clear <b>entire</b> Redis database\n"
         "<code>/joinuser</code> – Join userbot to a group/channel via link\n\n"
 
-        "<b>Important Notes</b>\n"
+        "<b>Notes</b>\n"
         "• Works only in <b>authorized & linked</b> chats\n"
         "• Use <code>/checkbot</code> to verify MongoDB & Redis health\n"
-        "• Userbot must be admin in the source channel\n"
-        "• Avoid rapid button clicks to prevent FloodWaits\n\n"
-
+        "• Userbot must be member in the source channel/group\n\n"
+        
         "💡 <i>Tip:</i> Stay organized — keep your chats clean and synced effortlessly!"
     )
 
     buttons = InlineKeyboardMarkup([
-        [InlineKeyboardButton("👨‍💻 Developer", url="https://t.me/thelx0980")]
+        [InlineKeyboardButton("Developer", url="https://t.me/kynozefun")]
     ])
     await message.reply_text(
         text,
