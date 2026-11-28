@@ -1,7 +1,7 @@
 # (c) @TheLx0980
 # Year : 2023
 
-from kurimod import Client
+from pyrogram import Client
 from info import API_HASH, APP_ID, LOGGER, \
     USER_SESSION
 

@@ -1,6 +1,5 @@
 import logging
-from kurimod import Client
-from pyrogram import enums
+from pyrogram import Client, enums
 from info import API_HASH, APP_ID, LOGGER, BOT_TOKEN
 from user import User
 from utils.database import ensure_indexes, get_restart_message, clear_restart_message
