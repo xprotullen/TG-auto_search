@@ -299,53 +299,126 @@ async def joinuser_command(client, message):
     if userbot is None:
         return await status.edit_text("❌ Userbot is not started.")
 
-    try:
-        chat = await userbot.join_chat(link)
+    async def _format_chat(chat) -> str:
         title = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Unknown"
         chat_type = getattr(chat, "type", None)
         type_str = str(chat_type).split(".")[-1] if chat_type else "Unknown"
-        username = f"@{chat.username}" if getattr(chat, "username", None) else "Private"
-
-        await status.edit_text(
-            "✅ <b>Successfully joined!</b>\n\n"
+        uname = getattr(chat, "username", None)
+        username = f"@{uname}" if uname else "Private"
+        return (
             f"<b>Name:</b> {title}\n"
             f"<b>Chat ID:</b> <code>{chat.id}</code>\n"
             f"<b>Type:</b> {type_str}\n"
             f"<b>Username:</b> {username}"
         )
+
+    async def _resolve_chat_after_join():
+        """join_chat may return ChatJoinResultSuccess (no .id) — fetch real Chat."""
+        try:
+            return await userbot.get_chat(link)
+        except Exception:
+            return None
+
+    try:
+        result = await userbot.join_chat(link)
+
+        # Kurigram may return Chat OR ChatJoinResultSuccess / similar wrapper
+        chat = result
+        if not hasattr(chat, "id"):
+            # e.g. ChatJoinResultSuccess — resolve via get_chat
+            chat = await _resolve_chat_after_join()
+
+        if chat is not None and hasattr(chat, "id"):
+            details = await _format_chat(chat)
+            await status.edit_text(f"✅ <b>Successfully joined!</b>\n\n{details}")
+        else:
+            await status.edit_text(
+                "✅ <b>Successfully joined!</b>\n\n"
+                f"Link: <code>{link}</code>\n"
+                "(Could not fetch chat details — userbot is in the chat.)"
+            )
+
     except UserAlreadyParticipant:
         try:
             chat = await userbot.get_chat(link)
-            title = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Unknown"
-            await status.edit_text(
-                "ℹ️ <b>Already a member</b> of this chat.\n\n"
-                f"<b>Name:</b> {title}\n"
-                f"<b>Chat ID:</b> <code>{chat.id}</code>"
-            )
+            details = await _format_chat(chat)
+            await status.edit_text(f"ℹ️ <b>Already a member</b> of this chat.\n\n{details}")
         except Exception:
             await status.edit_text("ℹ️ Userbot is already a participant of this chat.")
-    except (InviteHashExpired, InviteHashInvalid):
-        await status.edit_text("❌ <b>Link expired or invalid.</b>\nPlease generate a fresh invite link.")
+
     except UserBannedInChannel:
-        await status.edit_text("🚫 <b>Banned</b> from this channel/group.\nUserbot cannot join.")
+        await status.edit_text(
+            "🚫 <b>Banned</b> from this channel/group.\n"
+            "Userbot cannot join."
+        )
+
+    except (InviteHashExpired, InviteHashInvalid):
+        await status.edit_text(
+            "❌ <b>Link expired or invalid.</b>\n"
+            "Please generate a fresh invite link."
+        )
+
     except ChannelPrivate:
-        await status.edit_text("🔒 <b>Private chat</b> — no access with this link/username.")
+        await status.edit_text(
+            "🔒 <b>Private chat</b> — no access with this link/username."
+        )
+
     except UsernameNotOccupied:
         await status.edit_text("❌ Username does not exist.")
+
     except UsernameInvalid:
         await status.edit_text("❌ Invalid username.")
+
     except FloodWait as e:
-        await status.edit_text(f"⚠️ FloodWait: try again after <b>{e.value}</b> seconds.")
+        wait = getattr(e, "value", None) or getattr(e, "x", None) or "?"
+        await status.edit_text(f"⚠️ FloodWait: try again after <b>{wait}</b> seconds.")
+
     except RPCError as e:
+        # Prefer structured error name/message over generic matching
+        err_name = type(e).__name__
         err = str(e)
-        low = err.lower()
-        if "banned" in low or "user_banned" in low:
-            await status.edit_text("🚫 <b>Banned</b> from this channel/group.")
-        elif "expired" in low or "invite_hash" in low or "hash_invalid" in low:
-            await status.edit_text("❌ <b>Link expired or invalid.</b>")
+        low = f"{err_name} {err}".lower()
+
+        # Banned first (must come before invite_hash checks)
+        if any(x in low for x in (
+            "user_banned_in_channel",
+            "userbannedinchannel",
+            "banned_from_chat",
+            "you were banned",
+            "user is banned",
+            "banned from the channel",
+            "banned from the group",
+        )) or err_name in ("UserBannedInChannel", "ChannelBanned", "UserBanned"):
+            await status.edit_text(
+                "🚫 <b>Banned</b> from this channel/group.\n"
+                "Userbot cannot join."
+            )
+        elif any(x in low for x in (
+            "invite_hash_expired",
+            "invite_hash_invalid",
+            "invitehashexpired",
+            "invitehashinvalid",
+            "expired",
+        )) or err_name in ("InviteHashExpired", "InviteHashInvalid"):
+            await status.edit_text(
+                "❌ <b>Link expired or invalid.</b>\n"
+                "Please generate a fresh invite link."
+            )
         elif "already" in low and "participant" in low:
             await status.edit_text("ℹ️ Userbot is already a participant of this chat.")
+        elif "join_request" in low or "invite_request" in low:
+            await status.edit_text(
+                "📩 <b>Join request sent.</b>\n"
+                "Admin approval is required for this chat."
+            )
         else:
-            await status.edit_text(f"❌ Failed to join:\n<code>{err}</code>")
+            await status.edit_text(
+                f"❌ Failed to join:\n"
+                f"<code>{err_name}: {err}</code>"
+            )
+
     except Exception as e:
-        await status.edit_text(f"❌ Unexpected error:\n<code>{e}</code>")
+        err_name = type(e).__name__
+        await status.edit_text(
+            f"❌ Unexpected error:\n<code>{err_name}: {e}</code>"
+        )
