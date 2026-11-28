@@ -3,7 +3,7 @@ import hashlib
 from html import escape
 from bson import ObjectId
 from pyrogram import Client, filters, enums
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, LinkPreviewOptions
 from utils.database import get_movies_async as get_movies, is_chat_linked_async
 import redis.asyncio as redis
 from info import REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD
@@ -164,14 +164,14 @@ async def send_results(
             await message.edit_text(
                 text,
                 reply_markup=markup,
-                disable_web_page_preview=True,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
                 parse_mode=enums.ParseMode.HTML
             )
         else:
             await message.reply_text(
                 text,
                 reply_markup=markup,
-                disable_web_page_preview=True,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
                 parse_mode=enums.ParseMode.HTML
             )
 

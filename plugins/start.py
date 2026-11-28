@@ -3,7 +3,7 @@ import time
 import humanize
 import asyncio
 from pyrogram import Client, filters, enums
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
 from pyrogram.errors import RPCError
 from utils.listen import listen, ListenerTimeout
 from utils.database import collection, ensure_indexes, INDEXED_COLL, RESTART_COLL, add_restart_message
@@ -58,7 +58,7 @@ async def start_command(client, message):
     await message.reply_text(
         text,
         reply_markup=buttons,
-        disable_web_page_preview=True
+        link_preview_options=LinkPreviewOptions(is_disabled=True)
     )
 
 @Client.on_message(filters.command("flushredis") & filters.user(AUTHORIZED_USERS))
@@ -101,12 +101,12 @@ async def clear_cache_cmd(client, message):
 
     parts = message.text.split()
     if len(parts) < 2:
-        return await message.reply_text("Usage: `/clearcache <chat_id>`", quote=True)
+        return await message.reply_text("Usage: `/clearcache <chat_id>`")
 
     try:
         chat_id = int(parts[1])
     except ValueError:
-        return await message.reply_text("❌ Invalid chat ID!", quote=True)
+        return await message.reply_text("❌ Invalid chat ID!")
 
     msg = await message.reply_text("🧹 Clearing Redis cache, please wait...")
 
