@@ -15,12 +15,16 @@ rdb = redis.Redis(
     port=REDIS_PORT,
     username=REDIS_USERNAME,
     password=REDIS_PASSWORD,
-    decode_responses=True
+    decode_responses=True,
+    socket_connect_timeout=5,
+    socket_timeout=5,
+    retry_on_timeout=True,
 )
 
-CACHE_TTL = 600       
-RESULTS_PER_PAGE = 10  
-MAX_RESULTS = 500 
+CACHE_TTL = 600
+RESULTS_PER_PAGE = 10
+MAX_RESULTS = 500
+
 
 class JSONEncoder(json.JSONEncoder):
     """Make ObjectId JSON serializable."""
@@ -37,21 +41,31 @@ def make_cache_key(chat_id: int, query: str) -> str:
 
 
 async def get_cached_results(chat_id: int, query: str):
-    """Fetch cached search results from Redis."""
-    key = make_cache_key(chat_id, query)
-    raw = await rdb.get(key)
-    return json.loads(raw) if raw else None
+    """Fetch cached search results from Redis. Returns None on any Redis error."""
+    try:
+        key = make_cache_key(chat_id, query)
+        raw = await rdb.get(key)
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
 
 
 async def set_cached_results(chat_id: int, query: str, results: list):
     """
     Cache search results in Redis with a per-chat tracking set.
+    Silently skips on Redis errors so search still works via MongoDB.
     """
-    key = make_cache_key(chat_id, query)
-    payload = json.dumps({"results": results, "total": len(results)}, cls=JSONEncoder)
+    try:
+        key = make_cache_key(chat_id, query)
+        payload = json.dumps({"results": results, "total": len(results)}, cls=JSONEncoder)
+        set_key = f"chat_cache_keys:{chat_id}"
 
-    await rdb.setex(key, CACHE_TTL, payload)
-    await rdb.sadd(f"chat_cache_keys:{chat_id}", key)
+        await rdb.setex(key, CACHE_TTL, payload)
+        await rdb.sadd(set_key, key)
+        # Keep the tracking set alive at least as long as cache entries
+        await rdb.expire(set_key, CACHE_TTL + 60)
+    except Exception:
+        pass
 
 
 async def clear_redis_for_chat(chat_id: int):
@@ -60,13 +74,17 @@ async def clear_redis_for_chat(chat_id: int):
     Deletes both cache keys and the chat tracking set.
     """
     set_key = f"chat_cache_keys:{chat_id}"
-    keys = await rdb.smembers(set_key)
-    if not keys:
-        return 0
+    try:
+        keys = await rdb.smembers(set_key)
+        if not keys:
+            await rdb.delete(set_key)
+            return 0
 
-    await rdb.delete(*keys)
-    await rdb.delete(set_key)
-    return len(keys)
+        await rdb.delete(*keys)
+        await rdb.delete(set_key)
+        return len(keys)
+    except Exception:
+        return 0
     
 @Client.on_message(filters.group & filters.text)
 async def search_movie(client, message):

@@ -29,7 +29,7 @@ from utils.database import collection, ensure_indexes, INDEXED_COLL, RESTART_COL
 from redis.exceptions import ConnectionError as RedisConnectionError
 from motor.motor_asyncio import AsyncIOMotorClient
 from .search import rdb, clear_redis_for_chat
-from info import AUTHORIZED_USERS
+from info import AUTHORIZED_USERS, start_uptime
 import logging
 
 logger = logging.getLogger(__name__)
@@ -63,17 +63,17 @@ async def start_command(client, message):
         "<code>/flushredis</code> – Clear <b>entire</b> Redis database\n"
         "<code>/joinuser</code> – Join userbot to a group/channel via link\n\n"
 
-        "<b>Notes</b>\n"
+        "<b>Important Notes</b>\n"
         "• Works only in <b>authorized & linked</b> chats\n"
         "• Use <code>/checkbot</code> to verify MongoDB & Redis health\n"
-        "• Userbot must be member in the source chat (channel/group) \n\n"
-
+        "• Userbot must be admin in the source channel\n"
+        "• Avoid rapid button clicks to prevent FloodWaits\n\n"
 
         "💡 <i>Tip:</i> Stay organized — keep your chats clean and synced effortlessly!"
     )
 
     buttons = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Developer", url="https://t.me/kynozefun")]
+        [InlineKeyboardButton("👨‍💻 Developer", url="https://t.me/thelx0980")]
     ])
     await message.reply_text(
         text,
@@ -193,87 +193,104 @@ async def checkbot_handler(client, message):
     """Self-diagnostic command to check bot health and resource usage."""
     user_id = message.from_user.id
     if user_id not in AUTHORIZED_USERS:
-        return 
-        
+        return
+
     start_time = time.time()
     status_lines = []
 
+    # ---------- MongoDB ----------
     try:
-        await collection.estimated_document_count()
+        movies_count = await collection.estimated_document_count()
+        linked_count = await INDEXED_COLL.estimated_document_count()
         stats = await collection.database.command("dbStats")
 
-        mongo_storage_raw = stats.get("storageSize", 0)
-        mongo_data_raw = stats.get("dataSize", 0)
-        mongo_index_raw = stats.get("indexSize", 0)
-        coll_count = stats.get("collections", 0)
-        obj_count = stats.get("objects", 0)
+        mongo_storage_raw = stats.get("storageSize", 0) or 0
+        mongo_data_raw = stats.get("dataSize", 0) or 0
+        mongo_index_raw = stats.get("indexSize", 0) or 0
+        coll_count = stats.get("collections", 0) or 0
+        db_objects = stats.get("objects", 0) or 0
 
         mongo_storage = humanize.naturalsize(mongo_storage_raw, binary=True)
         mongo_data = humanize.naturalsize(mongo_data_raw, binary=True)
         mongo_index = humanize.naturalsize(mongo_index_raw, binary=True)
-
-        atlas_limit = 512 * 1024 * 1024  # 512 MiB
         total_used = mongo_data_raw + mongo_index_raw
-        used_percent = (total_used / atlas_limit) * 100
-        free_space = max(atlas_limit - total_used, 0)
-        free_space_h = humanize.naturalsize(free_space, binary=True)
+        total_used_h = humanize.naturalsize(total_used, binary=True)
 
         status_lines.append("🟢 MongoDB: Connected")
-        status_lines.append(f"   ├─ Collections: {coll_count}")
-        status_lines.append(f"   ├─ Documents: {obj_count}")
-        status_lines.append(f"   ├─ Data Size: {mongo_data}")
-        status_lines.append(f"   ├─ Storage: {mongo_storage}")
-        status_lines.append(f"   ├─ Index: {mongo_index}")
-        status_lines.append(f"   ├─ Used: {humanize.naturalsize(total_used, binary=True)} / 512 MiB ({used_percent:.2f}% used)")
-        status_lines.append(f"   └─ Free Space: {free_space_h}")
+        status_lines.append(f"   ├─ Movies: {movies_count:,}")
+        status_lines.append(f"   ├─ Linked chats: {linked_count:,}")
+        status_lines.append(f"   ├─ DB collections: {coll_count}")
+        status_lines.append(f"   ├─ DB total docs: {db_objects:,}")
+        status_lines.append(f"   ├─ Data size: {mongo_data}")
+        status_lines.append(f"   ├─ Index size: {mongo_index}")
+        status_lines.append(f"   ├─ Storage size: {mongo_storage}")
+        status_lines.append(f"   └─ Data+Index: {total_used_h}")
+        # Note: Atlas free (M0) is 512 MiB — only shown as reference, not as hard limit
+        status_lines.append("   <i>(Atlas free M0 limit ≈ 512 MiB if applicable)</i>")
     except Exception as e:
         status_lines.append(f"🔴 MongoDB: Failed ({e})")
 
+    # ---------- Redis ----------
     try:
         info = await rdb.info()
-        used_memory_raw = info.get("used_memory", 0)
-        maxmemory_raw = info.get("maxmemory", 0)
+        used_memory_raw = info.get("used_memory", 0) or 0
+        maxmemory_raw = info.get("maxmemory", 0) or 0
         total_keys = await rdb.dbsize()
 
-        hits = info.get("keyspace_hits", 0)
-        misses = info.get("keyspace_misses", 0)
+        hits = info.get("keyspace_hits", 0) or 0
+        misses = info.get("keyspace_misses", 0) or 0
         total_access = hits + misses
-        hit_ratio = (hits / total_access * 100) if total_access > 0 else 0
-
-        if not maxmemory_raw:
-            maxmemory_raw = 100 * 1024 * 1024
-            plan_note = " (estimated free plan)"
-        else:
-            plan_note = ""
-
-        used_percent = (used_memory_raw / maxmemory_raw) * 100
-        free_mem = max(maxmemory_raw - used_memory_raw, 0)
+        hit_ratio = (hits / total_access * 100) if total_access > 0 else 0.0
 
         used_memory = humanize.naturalsize(used_memory_raw, binary=True)
-        max_mem_h = humanize.naturalsize(maxmemory_raw, binary=True)
-        free_mem_h = humanize.naturalsize(free_mem, binary=True)
 
-        status_lines.append(f"🟢 Redis: Connected{plan_note}")
-        status_lines.append(f"   ├─ Used: {used_memory} / {max_mem_h} ({used_percent:.2f}% used)")
-        status_lines.append(f"   ├─ Free: {free_mem_h}")
-        status_lines.append(f"   ├─ Cached Keys: {total_keys}")
-        status_lines.append(f"   └─ Cache Hit Ratio: {hit_ratio:.2f}%")
+        if maxmemory_raw > 0:
+            used_percent = (used_memory_raw / maxmemory_raw) * 100
+            free_mem = max(maxmemory_raw - used_memory_raw, 0)
+            max_mem_h = humanize.naturalsize(maxmemory_raw, binary=True)
+            free_mem_h = humanize.naturalsize(free_mem, binary=True)
+            mem_line = f"   ├─ Used: {used_memory} / {max_mem_h} ({used_percent:.2f}%)"
+            free_line = f"   ├─ Free: {free_mem_h}"
+        else:
+            # maxmemory = 0 means no limit set (common on many providers)
+            mem_line = f"   ├─ Used: {used_memory}"
+            free_line = "   ├─ Max memory: not set / unlimited"
+
+        status_lines.append("🟢 Redis: Connected")
+        status_lines.append(mem_line)
+        status_lines.append(free_line)
+        status_lines.append(f"   ├─ Cached keys: {total_keys:,}")
+        status_lines.append(f"   └─ Cache hit ratio: {hit_ratio:.2f}%")
     except RedisConnectionError:
         status_lines.append("🔴 Redis: Failed (Connection error)")
     except Exception as e:
         status_lines.append(f"🔴 Redis: Failed ({e})")
 
+    # ---------- Index ----------
     try:
         indexes = await collection.index_information()
         if "movie_text_index" in indexes:
-            status_lines.append("🟢 Mongo Index: OK ✅")
+            status_lines.append("🟢 Mongo text index: OK ✅")
         else:
-            status_lines.append("🟡 Mongo Index: Missing (Run ensure_indexes())")
+            status_lines.append("🟡 Mongo text index: Missing (run ensure_indexes)")
     except Exception as e:
-        status_lines.append(f"🔴 Index Check Failed: {e}")
+        status_lines.append(f"🔴 Index check failed: {e}")
+
+    # ---------- Uptime & response ----------
+    uptime_sec = int(time.time() - start_uptime)
+    days, rem = divmod(uptime_sec, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+    if days:
+        uptime_str = f"{days}d {hours}h {mins}m"
+    elif hours:
+        uptime_str = f"{hours}h {mins}m {secs}s"
+    else:
+        uptime_str = f"{mins}m {secs}s"
 
     response_time = round((time.time() - start_time) * 1000, 2)
-    status_lines.append(f"⚙️ Response Time: {response_time} ms")
+    status_lines.append(f"⏱ Uptime: {uptime_str}")
+    status_lines.append(f"⚙️ Check response: {response_time} ms")
 
     report = "<b>🤖 Wroxen System Health Report</b>\n\n" + "\n".join(status_lines)
     await message.reply_text(report, parse_mode=enums.ParseMode.HTML)
